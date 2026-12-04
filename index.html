@@ -32,9 +32,12 @@
 const CONFIG = {
   // Coda API token. Create it at coda.io/account → API settings.
   // Restrict it to the Shifts table, with read AND write access.
-  token:   "4975b7c0-5fe4-4981-a19f-7952f71520e1",
-  docId:   "ReCwxTD4ZD",          // Pauline's Coda Playground
-  tableId: "grid-vc1epiSOgw",     // Shifts table
+  token:   "630f8fe8-7964-4654-8991-1f3a7255da27",
+  docId:   "YXVbByCYSx",          // Staff Checkin doc
+  tableId: "grid-Kd0PBfzhJ6",     // Shifts table
+  // Where to send people after a successful save (the Check-in / Check-out page in Coda).
+  returnUrl: "https://coda.io/d/_dYXVbByCYSx/Check-in-Check-out_susxrTcI",
+  returnDelayMs: 1500,            // how long to show the green tick first
 };
 /* -------------------------------------------------------------- */
 
@@ -127,8 +130,14 @@ async function run() {
   }
 
   show("✅", step === "in" ? "Checked in" : "Checked out",
-    "Your location was saved. You can close this tab.",
-    `<p class="small">Accuracy: about ${Math.round(accuracy)} m</p>`);
+    "Your location was saved. Taking you back to Coda…",
+    `<p class="small">Accuracy: about ${Math.round(accuracy)} m</p>
+     <p class="small"><a href="${CONFIG.returnUrl}">Go back now</a></p>`);
+
+  setTimeout(() => {
+    window.close();                          // works if Coda opened this as a new tab
+    location.replace(CONFIG.returnUrl);      // otherwise, load the Coda page in this tab
+  }, CONFIG.returnDelayMs);
 }
 
 run();
