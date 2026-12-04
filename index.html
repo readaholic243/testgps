@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check-in location</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: -apple-system, system-ui, Segoe UI, Roboto, sans-serif; margin: 0; min-height: 100vh;
+         display: flex; align-items: center; justify-content: center; background: Canvas; color: CanvasText; }
+  .card { max-width: 380px; width: 100%; padding: 32px 24px; text-align: center; }
+  .icon { font-size: 56px; line-height: 1; margin-bottom: 16px; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  p { margin: 0 0 12px; opacity: .8; line-height: 1.45; }
+  .small { font-size: 13px; opacity: .6; }
+  button { font: inherit; font-size: 17px; padding: 12px 22px; border-radius: 10px; border: 0;
+           background: #2f6fed; color: #fff; margin-top: 8px; cursor: pointer; }
+  .spin { width: 44px; height: 44px; border: 4px solid #8884; border-top-color: #2f6fed; border-radius: 50%;
+          margin: 0 auto 18px; animation: s 0.9s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="spin"></div>
+  <h1>Getting your location…</h1>
+  <p>Allow location access when your phone asks.</p>
+</div>
+
+<script>
+/* ---------------- SETTINGS: fill these in once ---------------- */
+const CONFIG = {
+  // Coda API token. Create it at coda.io/account → API settings.
+  // Restrict it to the Shifts table, with read AND write access.
+  token:   "4975b7c0-5fe4-4981-a19f-7952f71520e1",
+  docId:   "ReCwxTD4ZD",          // Pauline's Coda Playground
+  tableId: "grid-vc1epiSOgw",     // Shifts table
+};
+/* -------------------------------------------------------------- */
+
+// Column IDs in the Shifts table (they don't change if columns are renamed).
+const COL = {
+  shiftId: "c-oA7MRWFFyh",
+  error:   "c-z8jh525-Ww",
+  in:  { lat: "c-9dwlgeQ06t", lng: "c-PT-VkhnEBE", acc: "c-G0GeXdFFh_", time: "c-l8qqX7efGq" },
+  out: { lat: "c-4UMdP81fuc", lng: "c-F56vk0qE7u", acc: "c-YPHxox_eUd", time: "c-UzrJbw2afT" },
+};
+
+const API = `https://coda.io/apis/v1/docs/${CONFIG.docId}/tables/${CONFIG.tableId}`;
+const params = new URLSearchParams(location.search);
+const shift = params.get("shift");
+const step = params.get("step") === "out" ? "out" : "in";
+const card = document.getElementById("card");
+
+function show(icon, title, text, extra = "") {
+  card.innerHTML = `<div class="icon">${icon}</div><h1>${title}</h1><p>${text}</p>${extra}`;
+}
+function showError(title, text) {
+  show("⚠️", title, text,
+    `<button onclick="location.reload()">Try again</button>
+     <p class="small" style="margin-top:16px">If this keeps happening, tell your manager.</p>`);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function coda(path, options = {}) {
+  const res = await fetch(API + path, {
+    ...options,
+    headers: { "Authorization": `Bearer ${CONFIG.token}`, "Content-Type": "application/json" },
+  });
+  if (!res.ok) throw new Error(`Coda API ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return res.status === 204 ? null : res.json();
+}
+
+// The Coda button adds the row a moment before this page opens, so wait for it to appear.
+async function findRow() {
+  const q = encodeURIComponent(`${COL.shiftId}:"${shift}"`);
+  for (let i = 0; i < 15; i++) {
+    const data = await coda(`/rows?query=${q}&limit=1`);
+    if (data.items && data.items.length) return data.items[0].id;
+    await sleep(2000);
+  }
+  throw new Error("Couldn't find your shift in Coda. Go back and try again.");
+}
+
+async function save(cells) {
+  const rowId = await findRow();
+  await coda(`/rows/${rowId}`, { method: "PUT", body: JSON.stringify({ row: { cells } }) });
+}
+
+function getPosition() {
+  return new Promise((resolve, reject) => {
+    if (!("geolocation" in navigator)) return reject({ code: 0, message: "This browser can't share location." });
+    navigator.geolocation.getCurrentPosition(resolve, reject,
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  });
+}
+
+async function run() {
+  if (!shift) return showError("Missing shift", "Open this page with the Check in or Check out button in Coda.");
+  if (CONFIG.token.startsWith("PASTE")) return showError("Not set up yet", "An admin needs to add the Coda API token to this page.");
+  if (!window.isSecureContext) return showError("Needs HTTPS", "This page must be opened over https:// for location to work.");
+
+  let pos;
+  try {
+    pos = await getPosition();
+  } catch (e) {
+    const reason = { 1: "Location permission was denied", 2: "Location unavailable", 3: "Location timed out" }[e.code]
+      || e.message || "Location failed";
+    try { await save([{ column: COL.error, value: `${step === "in" ? "Check-in" : "Check-out"}: ${reason}` }]); } catch (_) {}
+    return showError(reason, "Turn on location for this browser in your phone settings, then tap Try again.");
+  }
+
+  const c = COL[step];
+  const { latitude, longitude, accuracy } = pos.coords;
+  show("", "Saving…", "Sending your location to Coda.");
+  card.insertAdjacentHTML("afterbegin", '<div class="spin"></div>');
+
+  try {
+    await save([
+      { column: c.lat,  value: Number(latitude.toFixed(6)) },
+      { column: c.lng,  value: Number(longitude.toFixed(6)) },
+      { column: c.acc,  value: Math.round(accuracy) },
+      { column: c.time, value: new Date(pos.timestamp).toISOString() },
+    ]);
+  } catch (e) {
+    return showError("Couldn't save to Coda", e.message);
+  }
+
+  show("✅", step === "in" ? "Checked in" : "Checked out",
+    "Your location was saved. You can close this tab.",
+    `<p class="small">Accuracy: about ${Math.round(accuracy)} m</p>`);
+}
+
+run();
+</script>
+</body>
+</html>
